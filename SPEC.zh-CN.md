@@ -9,7 +9,7 @@ Date: 2026-12-25
 
 ## Abstract
 
-本文定义 Live Component 包格式 `.live`。一个 `.live` 包描述一个可独立分发、加载、预览和嵌入的 Live Component：包含清单 `manifest.json`、入口与子组件 JSX、本地依赖、样式，以及 remote、组件域、工具库和参数声明。运行时按清单编译 JSX 表达式并渲染；子组件在加载完成后由父级以标签直接使用。
+本文定义 Live Component 包格式 `.live`。一个 `.live` 包描述一个可独立分发、加载、预览和嵌入的 Live Component：包含清单 `manifest.json`、入口与子组件 JSX、本地依赖、样式、包内静态资源，以及 remote、组件域、工具库和参数声明。运行时按清单编译 JSX 表达式并渲染；子组件在加载完成后由父级以标签直接使用。源码通过内置 `assets` 读取静态资源。
 
 ## Status of This Document
 
@@ -28,17 +28,19 @@ Date: 2026-12-25
 | 子组件 | `components` 中的嵌套组件定义 |
 | 组件域 / Scope | `scope` 声明的远程模块映射 |
 | 入口表达式 | `entry` 文件中的 JSX 表达式，由运行时包成 `render(...)` |
+| 静态资源 / Static Asset | 包内不被清单声明、供源码和样式读取的文件，见第 3.5 节 |
 
 ## 2. 目标与非目标
 
 ### 2.1 目标
 
-1. 用单一 `.live` 包携带组件身份、版本、源码、样式与运行依赖。
+1. 用单一 `.live` 包携带组件身份、版本、源码、样式、静态资源与运行依赖。
 2. 入口与每个子组件使用同一套定义格式。
 3. 远程组件域、本地子组件、本地工具依赖、工具库分别声明。
 4. 子组件加载完成后，父级入口 MUST 能以标签直接使用，无需 `import`。
 5. 参数用 JSON Schema 声明，并提供默认值。
 6. 样式支持 CSS 与 SCSS。
+7. 包内可携带 JSON、文本、SVG 与图片，并由各层源码通过 `assets` 读取。
 
 ### 2.2 非目标
 
@@ -71,12 +73,16 @@ UserCard.live
 │       ├── index.scss
 │       ├── badge.scss
 │       └── _variables.scss
+├── src/assets/
+│   └── mark.svg
+├── src/data/
+│   └── items.json
 └── styles/
     ├── index.scss
     └── _variables.scss
 ```
 
-目录仅为推荐。实际路径以清单声明为准。
+目录仅为推荐。清单声明的路径以清单为准。静态资源不写入清单，路径见第 3.5 节。
 
 ### 3.3 路径规则
 
@@ -90,6 +96,8 @@ UserCard.live
 6. MUST 指向包内已存在的文件。
 7. 路径比较 MUST 按字节精确匹配。
 
+包内每一个文件路径，包括未写入清单的静态资源，MUST 满足第 1–5、7 条。
+
 ### 3.4 格式识别
 
 加载器 MUST 按下列顺序识别输入：
@@ -99,6 +107,36 @@ UserCard.live
 3. 输入为含 `manifest.json` 的目录树：按解压包处理。
 
 无法识别时 MUST 失败，MUST NOT 渲染入口。
+
+### 3.5 静态资源
+
+静态资源是包内文件，MUST NOT 写入 `manifest.json`。加载器 MUST 保留包内每一个路径合法的文件，MUST NOT 因为文件未出现在清单中而拒绝加载。
+
+包 MAY 包含下列扩展名的静态资源。其他未写入清单的文件，加载器 MAY 保留，但源码与样式不通过第 7.5 节把它们当作本表资源：
+
+| 扩展名 | 媒体类型 | 存储 |
+| --- | --- | --- |
+| `.json` | `application/json` | UTF-8 文本 |
+| `.svg` | `image/svg+xml` | UTF-8 文本 |
+| `.txt` | `text/plain` | UTF-8 文本 |
+| `.md` | `text/markdown` | UTF-8 文本 |
+| `.png` | `image/png` | 原始字节 |
+| `.jpg`、`.jpeg` | `image/jpeg` | 原始字节 |
+| `.gif` | `image/gif` | 原始字节 |
+| `.webp` | `image/webp` | 原始字节 |
+| `.avif` | `image/avif` | 原始字节 |
+| `.bmp` | `image/bmp` | 原始字节 |
+| `.ico` | `image/x-icon` | 原始字节 |
+
+ZIP 包中：
+
+1. `.jsx`、`.js`、`.css`、`.scss`、`manifest.json` 以及上表中的文本资源 MUST 为 UTF-8。
+2. 上表中的图片 MUST 按原始字节存放，MUST NOT 改写成文本。
+3. 保存与分享时，加载器 MUST 还原这些字节。
+
+`entry`、`dependencies`、`styles`、`styleDependencies` 声明的文件 MUST NOT 使用图片扩展名。
+
+源码与样式通过第 7.5 节的 `assets` 读取静态资源。路径相对包根，规则同第 3.3 节。
 
 ## 4. 清单总览
 
@@ -328,16 +366,21 @@ UserCard.live
 
 1. `styles` 与 `styleDependencies` MUST 无交集。
 2. `.css` MUST NOT 出现在 `styleDependencies`。
-3. `.css` 按原文注入。
-4. `.scss` MUST 用 Dart Sass 编译为 CSS 后再注入。
+3. `.css` 在改写 `url(...)` 后注入，见本条第 13 项。
+4. `.scss` MUST 用 Dart Sass 编译为 CSS，再改写 `url(...)` 后注入。
 5. SCSS 引用 MUST 只解析本包文件，且解析结果 MUST 属于**本组件**的 `styles ∪ styleDependencies`。
 6. 允许 `@use`、`@forward`、`@import`。
-7. MUST NOT 引用包外路径、`node_modules`、`~` 前缀或 URL。
+7. `@use`、`@forward`、`@import` MUST NOT 引用包外路径、`node_modules`、`~` 前缀或 URL。
 8. JSX MUST NOT `import` 样式文件。样式只从本组件清单进入。
 9. 每个 Live 实例 MUST 有根节点 `data-live-root="{name}@{version}"`。
 10. 选择器 SHOULD 限制在该根节点下。
 11. 实例卸载 MUST 移除该实例注入的样式。
 12. 样式编译失败 MUST 中止该组件渲染，并报告文件路径。
+13. 样式中的 `url(...)` 按下列规则处理。先去掉 `?` 与 `#` 及其后内容，再按当前样式文件所在目录解析相对路径：
+    a. 值为空，或以 `data:`、`http:`、`https:`、`blob:`、`//`、`#` 开头：MUST 保持原文。
+    b. 解析结果是包内已存在的文件：MUST 改写为 `assets.url` 对该路径的返回值。
+    c. 其他情况：MUST 保持原文。
+    改写 MUST 在 SCSS 编译前后都执行：编译前处理样式源码与 partial，编译后再处理生成的 CSS。`styleDependencies` 中的文件同样适用。
 
 运行时不做 CSS Modules 哈希。类名由组件作者与样式文件约定。
 
@@ -392,6 +435,7 @@ UserCard.live
 | `props` | 本组件合并后的参数 |
 | `render` | 仅运行时包装入口时使用；源码不得调用 |
 | `PureGlobal` | 内置远程模块 |
+| `assets` | 本包静态资源，见第 7.5 节。每一层注入同一个对象 |
 | 本层 `libs[].name` 与 `alias` | 本层库 |
 | 本层 `scope` 键 | 本层远程模块 |
 | 本层 `dependencies` 键 | 本层工具 |
@@ -405,13 +449,33 @@ UserCard.live
 4. 不同层 MAY 使用相同注入名，因为注入表按层隔离。
 5. 同一层内，`scope` 键、`libs` 名与 alias、`dependencies` 键、`components` 键、内置名 MUST 互斥。
 
-内置名：`React`、`Antd`、`props`、`render`、`PureGlobal`。
+内置名：`React`、`Antd`、`props`、`render`、`PureGlobal`、`assets`。
 
 ### 7.4 子组件文件
 
 子组件 `entry` 与根入口遵守同一 JSX 规范。其表达式在作为标签渲染时执行，`props` 为该标签合并后的参数。
 
-依赖文件表达式的求值结果写入本层 `dependencies` 注入名。
+依赖文件表达式的求值结果写入本层 `dependencies` 注入名。依赖表达式 MUST 能使用 `assets`。
+
+### 7.5 assets
+
+运行时 MUST 向每一层入口和依赖表达式注入同一个 `assets` 对象。`assets` MUST 提供：
+
+| 方法 | 结果 |
+| --- | --- |
+| `assets.url(path)` | 宿主渲染器可直接使用的 URL，媒体类型取第 3.5 节 |
+| `assets.text(path)` | 文件字节按 UTF-8 解码得到的字符串 |
+| `assets.json(path)` | `JSON.parse(assets.text(path))` 的结果 |
+
+规则：
+
+1. `path` MUST 为相对包根的路径，并满足第 3.3 节第 1–5、7 条。
+2. `path` 对应的文件不存在时，三个方法 MUST 失败。
+3. `assets.json` 在文本不是合法 JSON 时 MUST 失败。
+4. 文本资源的 `assets.url` MUST 使用该文件的 UTF-8 字节。图片资源的 `assets.url` MUST 使用文件原始字节。
+5. 浏览器实现 MAY 用 `data:` URL 作为 `assets.url` 的返回值。
+6. `assets` MUST NOT 读取包外路径或宿主文件系统。
+7. 调用失败 MUST 使当前组件渲染失败。
 
 ## 8. 加载算法
 
@@ -421,10 +485,10 @@ UserCard.live
 2. 用包级 `remotes` 与覆盖规则解析 `C.scope`，加载远程模块。
 3. 求值 `C.dependencies` 中每个文件，得到本层工具。
 4. 对 `C.components` 中每个子定义递归执行本算法，得到子组件函数。
-5. 编译并注入 `C.styles`。本步 MAY 与步骤 2–4 并行，但 MUST 在步骤 8 之前完成。
+5. 编译并注入 `C.styles`，并按第 6.7 节改写包内 `url(...)`。本步 MAY 与步骤 2–4 并行，但 MUST 在步骤 8 之前完成。
 6. 按 `C.libs` 解析库实例。
 7. 合并 `C.props` 与调用方 props。
-8. 编译 `C.entry` 表达式，注入第 7.2 节自由变量并执行。
+8. 编译 `C.entry` 表达式，注入第 7.2 节自由变量（含 `assets`）并执行。
 
 根组件步骤 8 的 `render` 输出到宿主容器。
 子组件步骤 8 在每次标签渲染时执行，并返回 React 节点。
@@ -447,6 +511,7 @@ UserCard.live
 2. `specVersion`、`name`、`version` 合法。
 3. `remotes` 每项含 `remote`，`remote` 在数组内唯一。
 4. 包内清单声明的路径均存在且满足第 3.3 节。
+5. 包内每个文件路径满足第 3.3 节第 1–5、7 条。静态资源未写入清单，MUST NOT 因此判为失败。
 
 ### 9.2 每个组件定义
 
@@ -616,6 +681,14 @@ name => String(name || '').trim()
 }
 ```
 
+静态资源不写入清单。入口可以这样读取：
+
+```jsx
+<img src={assets.url('src/assets/mark.svg')} alt="" />
+```
+
+`assets.json('src/data/items.json')` 返回该 JSON 文件解析后的值。样式中的 `url('./mark.svg')` 在预览时改写为同一资源的可显示地址。
+
 ## 12. 安全考虑
 
 1. 路径 MUST 按第 3.3 节约束，防止越出包根。
@@ -625,6 +698,7 @@ name => String(name || '').trim()
 5. SCSS 编译 MUST 使用包内 importer，MUST NOT 读取宿主文件系统的任意路径。
 6. 样式注入 MUST 随实例卸载移除。
 7. `.live` 包含可执行 JSX，宿主 MUST 只加载可信来源的包。
+8. `assets` MUST 只读取本包文件。`assets.url` 返回的 SVG 或其他可执行内容，宿主 SHOULD 只在图片或样式上下文中使用。
 
 ## 13. 版本
 
@@ -637,7 +711,7 @@ name => String(name || '').trim()
 
 机器可读 Schema 见 [schema/live-package-1.0.0.json](./schema/live-package-1.0.0.json)。
 
-JSON Schema 不能表达的约束（层内重名、路径存在、SCSS 引用闭集、嵌套环）MUST 由第 9 节校验补齐。根对象同时包含包级字段与组件定义字段。
+JSON Schema 不能表达的约束（层内重名、路径存在、SCSS 引用闭集、嵌套环、静态资源文件）MUST 由第 9 节校验与第 3.5 节补齐。根对象同时包含包级字段与组件定义字段。静态资源不是清单字段。
 
 ## 15. 实现符合性
 
@@ -651,3 +725,5 @@ JSON Schema 不能表达的约束（层内重名、路径存在、SCSS 引用闭
 6. 参数按 JSON Schema 与默认值合并。
 7. `scope` 只接受 remote token。
 8. `libs` 按第 6.4 节声明与解析。
+9. 保留包内静态资源，并向每一层注入第 7.5 节的 `assets`。
+10. 按第 6.7 节改写样式中指向包内文件的相对 `url(...)`。

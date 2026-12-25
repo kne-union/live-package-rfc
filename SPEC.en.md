@@ -9,7 +9,7 @@ Date: 2026-12-25
 
 ## Abstract
 
-This document defines the Live Component package format `.live`. A `.live` package describes a Live Component that can be distributed, loaded, previewed, and embedded on its own. It contains the manifest `manifest.json`, entry and child-component JSX, local dependencies, styles, and declarations for remotes, component scope, libraries, and props. The runtime compiles JSX expressions from the manifest and renders them. After a child component is loaded, its parent uses it directly as a tag.
+This document defines the Live Component package format `.live`. A `.live` package describes a Live Component that can be distributed, loaded, previewed, and embedded on its own. It contains the manifest `manifest.json`, entry and child-component JSX, local dependencies, styles, in-package static assets, and declarations for remotes, component scope, libraries, and props. The runtime compiles JSX expressions from the manifest and renders them. After a child component is loaded, its parent uses it directly as a tag. Source reads static assets through the builtin `assets`.
 
 ## Status of This Document
 
@@ -28,17 +28,19 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY in this document are t
 | Child Component | A nested component definition under `components` |
 | Scope | The remote module map declared in `scope` |
 | Entry Expression | The JSX expression in an `entry` file, wrapped by the runtime as `render(...)` |
+| Static Asset | A package file that is not declared in the manifest and is read by source and styles, see Section 3.5 |
 
 ## 2. Goals and Non-Goals
 
 ### 2.1 Goals
 
-1. Carry component identity, version, source, styles, and runtime dependencies in a single `.live` package.
+1. Carry component identity, version, source, styles, static assets, and runtime dependencies in a single `.live` package.
 2. Use the same definition format for the entry and every child component.
 3. Declare remote scope, local child components, local utilities, and libraries separately.
 4. After a child component is loaded, the parent entry MUST be able to use it as a tag, without `import`.
 5. Declare props with JSON Schema and default values.
 6. Support CSS and SCSS styles.
+7. Carry JSON, text, SVG, and images in the package, and let every source layer read them through `assets`.
 
 ### 2.2 Non-Goals
 
@@ -71,12 +73,16 @@ UserCard.live
 │       ├── index.scss
 │       ├── badge.scss
 │       └── _variables.scss
+├── src/assets/
+│   └── mark.svg
+├── src/data/
+│   └── items.json
 └── styles/
     ├── index.scss
     └── _variables.scss
 ```
 
-The layout is recommended only. Actual paths are those declared in the manifest.
+The layout is recommended only. Paths declared in the manifest are those in the manifest. Static assets are not written into the manifest; their paths follow Section 3.5.
 
 ### 3.3 Path Rules
 
@@ -90,6 +96,8 @@ Every file path in the manifest:
 6. MUST point to a file that exists in the package.
 7. Path comparison MUST be byte-exact.
 
+Every file path in the package, including static assets that are not written in the manifest, MUST satisfy items 1–5 and 7.
+
 ### 3.4 Format Detection
 
 A loader MUST identify input in this order:
@@ -99,6 +107,36 @@ A loader MUST identify input in this order:
 3. If the input is a directory tree that contains `manifest.json`, treat it as an unpacked package.
 
 If the input cannot be identified, the loader MUST fail and MUST NOT render the entry.
+
+### 3.5 Static Assets
+
+A static asset is a package file and MUST NOT be written into `manifest.json`. A loader MUST keep every file whose path is valid, and MUST NOT reject a package because a file is absent from the manifest.
+
+A package MAY include static assets with these extensions. A loader MAY keep other files that are not written in the manifest, but source and styles do not treat those files as assets of this table through Section 7.5:
+
+| Extension | Media type | Storage |
+| --- | --- | --- |
+| `.json` | `application/json` | UTF-8 text |
+| `.svg` | `image/svg+xml` | UTF-8 text |
+| `.txt` | `text/plain` | UTF-8 text |
+| `.md` | `text/markdown` | UTF-8 text |
+| `.png` | `image/png` | raw bytes |
+| `.jpg`, `.jpeg` | `image/jpeg` | raw bytes |
+| `.gif` | `image/gif` | raw bytes |
+| `.webp` | `image/webp` | raw bytes |
+| `.avif` | `image/avif` | raw bytes |
+| `.bmp` | `image/bmp` | raw bytes |
+| `.ico` | `image/x-icon` | raw bytes |
+
+In a ZIP package:
+
+1. `.jsx`, `.js`, `.css`, `.scss`, `manifest.json`, and the text assets in the table MUST be UTF-8.
+2. Images in the table MUST be stored as raw bytes and MUST NOT be rewritten as text.
+3. On save and share, a loader MUST restore those bytes.
+
+Files declared by `entry`, `dependencies`, `styles`, and `styleDependencies` MUST NOT use an image extension.
+
+Source and styles read static assets through `assets` in Section 7.5. Paths are relative to the package root and follow Section 3.3.
 
 ## 4. Manifest Overview
 
@@ -328,16 +366,21 @@ Rules:
 
 1. `styles` and `styleDependencies` MUST be disjoint.
 2. `.css` MUST NOT appear in `styleDependencies`.
-3. `.css` is injected as-is.
-4. `.scss` MUST be compiled to CSS with Dart Sass before injection.
+3. `.css` is injected after `url(...)` rewriting, see item 13.
+4. `.scss` MUST be compiled to CSS with Dart Sass, then injected after `url(...)` rewriting.
 5. SCSS references MUST resolve only to files in this package, and the resolved result MUST belong to **this component's** `styles ∪ styleDependencies`.
 6. `@use`, `@forward`, and `@import` are allowed.
-7. References MUST NOT use paths outside the package, `node_modules`, a `~` prefix, or URLs.
+7. `@use`, `@forward`, and `@import` MUST NOT use paths outside the package, `node_modules`, a `~` prefix, or URLs.
 8. JSX MUST NOT `import` style files. Styles enter only from this component's declaration.
 9. Every Live instance MUST have a root node `data-live-root="{name}@{version}"`.
 10. Selectors SHOULD be limited to that root node.
 11. Unmounting an instance MUST remove styles injected by that instance.
 12. Style compilation failure MUST abort rendering of that component and report the file path.
+13. `url(...)` in styles is handled as follows. Strip `?` and `#` and anything after them, then resolve the relative path from the directory of the current style file:
+    a. If the value is empty, or starts with `data:`, `http:`, `https:`, `blob:`, `//`, or `#`, it MUST be left unchanged.
+    b. If the resolved path is an existing file in the package, it MUST be rewritten to the return value of `assets.url` for that path.
+    c. Otherwise it MUST be left unchanged.
+    Rewriting MUST run both before and after SCSS compilation: style sources and partials are rewritten before compilation, and the generated CSS is rewritten again. Files in `styleDependencies` follow the same rule.
 
 The runtime does not hash CSS Modules. Class names are agreed between component authors and style files.
 
@@ -392,6 +435,7 @@ When compiling a component definition, the runtime MUST inject only names visibl
 | `props` | Merged props of this component |
 | `render` | Used only when the runtime wraps the entry; source MUST NOT call it |
 | `PureGlobal` | Builtin remote module |
+| `assets` | Static assets of this package, see Section 7.5. Every layer receives the same object |
 | This layer's `libs[].name` and `alias` | Libraries of this layer |
 | This layer's `scope` keys | Remote modules of this layer |
 | This layer's `dependencies` keys | Utilities of this layer |
@@ -405,13 +449,33 @@ When compiling a component definition, the runtime MUST inject only names visibl
 4. Different layers MAY use the same injection name, because injection tables are isolated per layer.
 5. Within one layer, `scope` keys, `libs` names and aliases, `dependencies` keys, `components` keys, and builtin names MUST be unique.
 
-Builtin names: `React`, `Antd`, `props`, `render`, `PureGlobal`.
+Builtin names: `React`, `Antd`, `props`, `render`, `PureGlobal`, `assets`.
 
 ### 7.4 Child Component Files
 
 A child `entry` follows the same JSX specification as the root entry. Its expression runs when the tag is rendered, and `props` is the merged props of that tag.
 
-The evaluation result of a dependency-file expression is written to that layer's `dependencies` injection name.
+The evaluation result of a dependency-file expression is written to that layer's `dependencies` injection name. A dependency expression MUST be able to use `assets`.
+
+### 7.5 assets
+
+The runtime MUST inject the same `assets` object into every layer's entry and dependency expressions. `assets` MUST provide:
+
+| Method | Result |
+| --- | --- |
+| `assets.url(path)` | A URL the host renderer can use directly. The media type comes from Section 3.5 |
+| `assets.text(path)` | The string obtained by decoding the file bytes as UTF-8 |
+| `assets.json(path)` | The result of `JSON.parse(assets.text(path))` |
+
+Rules:
+
+1. `path` MUST be relative to the package root and MUST satisfy items 1–5 and 7 of Section 3.3.
+2. If the file for `path` does not exist, all three methods MUST fail.
+3. `assets.json` MUST fail when the text is not valid JSON.
+4. `assets.url` for a text asset MUST use that file's UTF-8 bytes. `assets.url` for an image asset MUST use the file's raw bytes.
+5. A browser implementation MAY use a `data:` URL as the return value of `assets.url`.
+6. `assets` MUST NOT read paths outside the package or the host filesystem.
+7. A failed call MUST fail rendering of the current component.
 
 ## 8. Load Algorithm
 
@@ -421,10 +485,10 @@ For any component definition `C`, the loader MUST run the following steps. For t
 2. Resolve `C.scope` with package-level `remotes` and the override rules, then load remote modules.
 3. Evaluate every file in `C.dependencies` to obtain utilities of this layer.
 4. Recursively run this algorithm for every child definition in `C.components` to obtain child-component functions.
-5. Compile and inject `C.styles`. This step MAY run in parallel with steps 2–4, but MUST finish before step 8.
+5. Compile and inject `C.styles`, and rewrite in-package `url(...)` according to Section 6.7. This step MAY run in parallel with steps 2–4, but MUST finish before step 8.
 6. Resolve library instances from `C.libs`.
 7. Merge `C.props` with caller props.
-8. Compile the `C.entry` expression, inject the free variables in Section 7.2, and execute.
+8. Compile the `C.entry` expression, inject the free variables in Section 7.2, including `assets`, and execute.
 
 For the root component, `render` in step 8 outputs to the host container.
 For a child component, step 8 runs on every tag render and returns a React node.
@@ -447,6 +511,7 @@ Before loading, an implementation MUST at least complete:
 2. `specVersion`, `name`, and `version` are valid.
 3. Every `remotes` item contains `remote`, and `remote` is unique in the array.
 4. Every path declared in the manifest exists in the package and satisfies Section 3.3.
+5. Every file path in the package satisfies items 1–5 and 7 of Section 3.3. A static asset that is not written in the manifest MUST NOT be treated as a failure for that reason.
 
 ### 9.2 Every Component Definition
 
@@ -616,6 +681,14 @@ name => String(name || '').trim()
 }
 ```
 
+Static assets are not written into the manifest. The entry can read them like this:
+
+```jsx
+<img src={assets.url('src/assets/mark.svg')} alt="" />
+```
+
+`assets.json('src/data/items.json')` returns the parsed value of that JSON file. A style `url('./mark.svg')` is rewritten at preview time to a displayable URL for the same asset.
+
 ## 12. Security Considerations
 
 1. Paths MUST follow Section 3.3 to prevent escaping the package root.
@@ -625,6 +698,7 @@ name => String(name || '').trim()
 5. SCSS compilation MUST use an in-package importer and MUST NOT read arbitrary paths on the host filesystem.
 6. Injected styles MUST be removed when the instance unmounts.
 7. A `.live` package contains executable JSX. The host MUST load packages only from trusted sources.
+8. `assets` MUST read only files in this package. The host SHOULD use SVG or other executable content returned by `assets.url` only in image or style contexts.
 
 ## 13. Versioning
 
@@ -637,7 +711,7 @@ name => String(name || '').trim()
 
 The machine-readable schema is [schema/live-package-1.0.0.json](./schema/live-package-1.0.0.json).
 
-Constraints that JSON Schema cannot express (duplicate names within a layer, path existence, SCSS reference closure, nesting cycles) MUST be completed by the validation in Section 9. The root object contains both package-level fields and component-definition fields.
+Constraints that JSON Schema cannot express (duplicate names within a layer, path existence, SCSS reference closure, nesting cycles, static asset files) MUST be completed by the validation in Section 9 and by Section 3.5. The root object contains both package-level fields and component-definition fields. Static assets are not manifest fields.
 
 ## 15. Implementation Conformance
 
@@ -651,3 +725,5 @@ An implementation conforms to this specification if and only if:
 6. Props merge according to JSON Schema and default values.
 7. `scope` accepts only remote tokens.
 8. `libs` are declared and resolved according to Section 6.4.
+9. It keeps in-package static assets and injects the `assets` object in Section 7.5 into every layer.
+10. It rewrites relative `url(...)` values that point at package files, according to Section 6.7.
