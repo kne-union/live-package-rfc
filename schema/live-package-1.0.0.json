@@ -1,0 +1,116 @@
+{
+  "$id": "https://raw.githubusercontent.com/kne-union/live-package-rfc/master/schema/live-package-1.0.0.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Live Component Package Manifest 1.0.0",
+  "type": "object",
+  "required": ["specVersion", "name", "version", "entry"],
+  "properties": {
+    "specVersion": { "const": "1.0.0" },
+    "name": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+    "displayName": { "type": "string" },
+    "version": { "type": "string" },
+    "description": { "type": "string" },
+    "remotes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["remote"],
+        "properties": {
+          "remote": { "type": "string", "minLength": 1 },
+          "url": { "type": "string" },
+          "tpl": { "type": "string" },
+          "defaultVersion": { "type": "string" },
+          "configUrl": { "type": "string" }
+        }
+      }
+    },
+    "entry": { "$ref": "#/$defs/path" },
+    "scope": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/remoteToken" },
+      "propertyNames": { "$ref": "#/$defs/ident" }
+    },
+    "libs": { "type": "array", "items": { "$ref": "#/$defs/lib" } },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/path" },
+      "propertyNames": { "$ref": "#/$defs/ident" }
+    },
+    "components": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/componentName" },
+      "additionalProperties": { "$ref": "#/$defs/componentDefinition" }
+    },
+    "styles": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "\\.(css|scss)$" }
+    },
+    "styleDependencies": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "\\.scss$" }
+    },
+    "props": { "$ref": "#/$defs/propsDecl" }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    },
+    "ident": { "type": "string", "pattern": "^[A-Za-z_$][\\w$]*$" },
+    "componentName": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+    "remoteToken": {
+      "type": "string",
+      "pattern": "^[^\\s:]+:[^\\s:@]+(@[A-Za-z_$][\\w$]*)?$"
+    },
+    "lib": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/ident" },
+        "alias": { "type": "array", "items": { "$ref": "#/$defs/ident" } },
+        "version": { "type": "string" },
+        "url": { "type": "string" },
+        "global": { "type": "string" }
+      }
+    },
+    "propsDecl": {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "object" },
+        "defaults": { "type": "object" }
+      }
+    },
+    "componentDefinition": {
+      "type": "object",
+      "required": ["entry"],
+      "properties": {
+        "entry": { "$ref": "#/$defs/path" },
+        "scope": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/remoteToken" },
+          "propertyNames": { "$ref": "#/$defs/ident" }
+        },
+        "libs": { "type": "array", "items": { "$ref": "#/$defs/lib" } },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/path" },
+          "propertyNames": { "$ref": "#/$defs/ident" }
+        },
+        "components": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/componentName" },
+          "additionalProperties": { "$ref": "#/$defs/componentDefinition" }
+        },
+        "styles": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\.(css|scss)$" }
+        },
+        "styleDependencies": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\.scss$" }
+        },
+        "props": { "$ref": "#/$defs/propsDecl" }
+      }
+    }
+  }
+}
