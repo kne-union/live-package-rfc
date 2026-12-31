@@ -441,6 +441,8 @@ ZIP 包中：
 | 本层 `dependencies` 键 | 本层工具 |
 | 本层 `components` 键 | 本层子组件标签 |
 
+错误隔离例外：为捕获用户代码中异步回调抛出的异常，运行时 MAY 额外注入经过安全包装的 `setTimeout`、`setInterval`、`requestAnimationFrame`、`requestIdleCallback`、`queueMicrotask`（仅宿主环境存在时）。这些名字 MUST 指向包装后的回调调度器而非宿主原生对象，且同层清单中若声明了同名 `libs` / `scope` / `dependencies` / `components`，安全包装 MUST 优先，覆盖同层注入。清单校验器不要求声明这些名字，也不得因这些名字报错。
+
 ### 7.3 层隔离
 
 1. 每一层只能使用本层声明的 `scope`、`libs`、`dependencies`、`components`。
@@ -692,7 +694,7 @@ name => String(name || '').trim()
 ## 12. 安全考虑
 
 1. 路径 MUST 按第 3.3 节约束，防止越出包根。
-2. JSX 在受控注入表中执行。实现 MUST NOT 向表达式注入未声明的宿主对象。
+2. JSX 在受控注入表中执行。实现 MUST NOT 向表达式注入未声明的宿主对象；第 7.2 节列出的安全包装异步调度器属于唯一例外，其回调异常 MUST 转交当前预览实例的错误处理，不得冒泡到宿主页面。
 3. `libs[].url` 若启用，宿主 SHOULD 限制允许的源。
 4. remote `url` / `configUrl` 同样 SHOULD 受宿主源策略约束。
 5. SCSS 编译 MUST 使用包内 importer，MUST NOT 读取宿主文件系统的任意路径。
